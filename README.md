@@ -28,62 +28,23 @@ For suggested updates during installation, though you do not have to
 have the latest versions of packages, it is recommended you update them.
 For packages that need compilation, feel free to answer “no”.
 
-Then **restart your R session** or **restart RStudio**.
+Then **restart your R session**.
 
 ## Accessing tutorials
 
-In order to access the tutorials, start by loading the package.
+The tutorials are [**learnr2**](https://ppbds.github.io/learnr2/) Quarto documents. List them with:
 
 ``` r
-library(primer.tutorials)
+learnr2::available_tutorials("primer.tutorials")
 ```
 
- 
+Start one with:
 
-You can access the tutorials via the Tutorial pane in the top right tab
-in RStudio.
+``` r
+learnr2::run_tutorial("01-probability", package = "primer.tutorials")
+```
 
-If any of the following is happening to you
-<ul>
-
-<li>
-
-Cannot find the Tutorial pane
-</li>
-
-<li>
-
-Cannot find a tutorial called “Getting Started”
-</li>
-
-</ul>
-
-Then **remember to restart your R session** after installing the
-package.
-
-Click “Start tutorial”. If you don’t see any tutorials, try clicking the
-“Home” button – the little house symbol with the thin red roof in the
-upper right.
-
- 
-
-<img src="man/figures/tutorial_pane.gif" alt="" width="75%" style="display: block; margin: auto;" />
-
- 
-
-In order to expand the window, you can drag and enlarge the tutorial
-pane inside RStudio. In order to open a pop-up window, click the “Show
-in New Window” icon next to the home icon.
-
-You may notice that the Jobs tab in the lower left will create output as
-the tutorial is starting up. This is because RStudio is running the code
-to create the tutorial. If you accidentally clicked “Start Tutorial” and
-would like to stop the job from running, you can click the back arrow in
-the Jobs tab, and then press the red stop sign icon. Your work will be
-saved between RStudio sessions, meaning that you can complete a tutorial
-in multiple sittings. Once you have completed a tutorial, follow the
-instructions on the tutorial `Submit` page and (if you’re a student)
-submit the downloaded `rds` file as instructed.
+The tutorial opens in your browser. Your answers are saved in the browser as you go, so you can complete a tutorial in more than one sitting. When you finish, the last section of the tutorial has a button which downloads your answers.
 
 ## Working environments and repo setup
 

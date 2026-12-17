@@ -1,0 +1,2304 @@
+---
+title: "Seguro Popular"
+subtitle: "Tutorial #08 for Preceptor's Primer"
+author: David Kane
+format: live-html
+engine: knitr
+toc: true
+toc-depth: 2
+---
+
+{{< include _extensions/r-wasm/live/_knitr.qmd >}}
+
+```{r}
+#| label: setup
+#| include: false
+library(gt)
+
+library(tidyverse)
+library(tidymodels)
+library(primer.data)
+library(broom)
+library(marginaleffects)
+
+knitr::opts_chunk$set(out.width = "90%")
+
+x <- sps |>
+  select(treatment, t2_health_exp_3m, age, sex, education) |>
+  drop_na() |>
+  mutate(treatment = factor(if_else(treatment == 1, "Enrolled", "Not enrolled"),
+                            levels = c("Not enrolled", "Enrolled")))
+
+fit_sp <- linear_reg() |>
+  set_engine("lm") |>
+  fit(t2_health_exp_3m ~ treatment, data = x)
+```
+
+## Student Information
+
+```{r}
+#| label: student-information-1
+#| echo: false
+learnr2::student_info()
+```
+
+
+## Introduction
+
+
+This tutorial supports the [Seguro Popular](https://ppbds.github.io/primer/08-seguro-popular.html) chapter of [*Preceptor's Primer for Bayesian Data Science: Using the Cardinal Virtues for Inference*](https://ppbds.github.io/primer/) by [David Kane](https://davidkane.info/).
+
+The world confronts us. Make decisions we must.
+
+Imagine that you are a health-policy analyst at Mexico's Ministry of Health. The Minister has a big-picture goal --- improve Mexican health outcomes within a limited budget --- and trusts you to find the evidence that helps her decide where the money should go. The Ministry's current arrangements for covering uninsured households have gaps the Minister is considering closing, and several questions sit on her desk: *Does public health insurance for the uninsured lower household out-of-pocket spending on medical care? Does it reduce mortality? Does it shift households out of medical bankruptcy?* There are many decisions to make.
+
+### Exercise 1
+
+What are the four [Cardinal Virtues](https://en.wikipedia.org/wiki/Cardinal_virtues), in order, which we use to guide our data science work?
+
+```{r}
+#| label: introduction-1
+#| echo: false
+learnr2::question(
+  "What are the four Cardinal Virtues, in order, which we use to guide our data science work?",
+  learnr2::answer("Wisdom, Justice, Courage, and Temperance.", correct = TRUE),
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+Random assignment in the Ministry's evaluation was at the *community* level: the Ministry identified roughly 100 matched pairs of "health clusters" (small communities or municipalities sharing a health facility) across seven Mexican states, and within each pair randomly assigned one cluster to receive Seguro Popular early and the other to receive it later. About 50,000 households were surveyed at baseline and again at the 10-month follow-up. This is the core of the design we are about to dig into.
+
+### Exercise 2
+
+You should be working inside a GitHub repo named `seguro-popular`. Once you're inside the `seguro-popular` repo, create a new Quarto document titled `"Seguro Popular"` with yourself as the author, save it as `analysis.qmd`, render it, and open `analysis.html` with Live Server so the rendered HTML auto-refreshes on every later render. Going forward, we will just tell you to "Render" when we want you to take these steps. Create a `.gitignore` file with `analysis_files` on the first line followed by a blank line. Commit and push. Use AI however you like. In the R Terminal, run `show_file(".gitignore")`.
+
+If that fails, it's probably because you haven't loaded `library(learnr2)` in the R Terminal.
+
+CP/CR.
+
+```{r}
+#| label: introduction-2
+#| echo: false
+learnr2::question(
+  "You should be working inside a GitHub repo named seguro-popular. Once you're inside the seguro-popular repo, create a new Quarto document titled \"Seguro Popular\" with yourself as the author, save it as analysis.qmd, render it, and open analysis.html with Live Server so the rendered HTML auto-refreshes on every later render. Going forward, we will just tell you to \"Render\" when we want you to take these steps. Create a .gitignore file with analysis_files on the first line followed by a blank line. Commit and push. Use AI however you like. In the R Terminal, run show_file(\".gitignore\"). If that fails, it's probably because you haven't loaded library(learnr2) in the R Terminal. CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+analysis_files
+
+```
+
+###
+
+The `sps` tibble in **[primer.data](https://github.com/PPBDS/primer.data)** is the household-level dataset from King et al.'s 2009 *Lancet* paper, restricted to follow-up survey records with complete data on treatment, three-month spending, age, sex, and education. After that restriction it holds 27,569 rows --- the full analysis sample we will use.
+
+### Exercise 3
+
+In your QMD, put `library(tidyverse)` and `library(primer.data)` in a new code chunk. Render the file. Add `#| message: false` to suppress the messages, and add the following to the YAML header to hide the code:
+
+```yaml
+execute:
+  echo: false
+```
+
+Render again. In the R Terminal, run:
+
+```r
+show_file("analysis.qmd", chunk = "Last")
+```
+
+CP/CR.
+
+```{r}
+#| label: introduction-3
+#| echo: false
+learnr2::question(
+  "In your QMD, put library(tidyverse) and library(primer.data) in a new code chunk. Render the file. Add #| message: false to suppress the messages, and add the following to the YAML header to hide the code: execute: echo: false Render again. In the R Terminal, run: show_file(\"analysis.qmd\", chunk = \"Last\") CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+<pre><code>
+#| message: false
+library(tidyverse)
+library(primer.data)
+</code></pre>
+
+###
+
+The outcome we will model is `t2_health_exp_3m`: three-month out-of-pocket health spending in Mexican pesos, measured at the 10-month follow-up survey. It is heavy-tailed --- the median household spends 150 pesos but the maximum is past 37,000 --- and the chapter spends much of its time wrestling with what that shape means for the answer.
+
+### Exercise 4
+
+In the R Terminal, type `?sps` and paste the Description below.
+
+```{r}
+#| label: introduction-4
+#| echo: false
+learnr2::question(
+  "In the R Terminal, type ?sps and paste the Description below.",
+  learnr2::answer("Data from the Mexican Ministry of Health's 2005--2006 randomized evaluation of Seguro Popular. The Ministry randomly assigned communities to receive Seguro Popular early or late and surveyed households about their out-of-pocket spending at baseline and again roughly ten months later. The cluster-level randomization makes this an unusually clean setting for estimating the causal effect of universal health insurance on household financial protection.", correct = TRUE),
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+The original analysis is King et al., *"Public policy for the poor? A randomised assessment of the Mexican universal health insurance programme,"* The Lancet, 2009.
+
+### Exercise 5
+
+Define a causal effect.
+
+```{r}
+#| label: introduction-5
+#| echo: false
+learnr2::question(
+  "Define a causal effect.",
+  learnr2::answer("A causal effect is the difference between two potential outcomes.", correct = TRUE),
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+According to the Rubin Causal Model, there must be two (or more) potential outcomes for any discussion of causation to make sense. This is simplest when the treatment has only two values, generating two potential outcomes per unit.
+
+### Exercise 6
+
+What is the fundamental problem of causal inference?
+
+```{r}
+#| label: introduction-6
+#| echo: false
+learnr2::question(
+  "What is the fundamental problem of causal inference?",
+  learnr2::answer("The fundamental problem of causal inference is that we can only observe one potential outcome.", correct = TRUE),
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+For each household in the Seguro Popular data, we see what their out-of-pocket spending was *under the treatment they actually received* --- enrolled or not enrolled. We never see what the same household's spending would have been under the other arm. The causal effect for any single household is unobservable; we estimate the average causal effect across households.
+
+### Exercise 7
+
+Out-of-pocket health expenditure is the broad topic of this tutorial. Given that topic, which variable in `sps` should we use as our outcome variable?
+
+```{r}
+#| label: introduction-7
+#| echo: false
+learnr2::question(
+  "Out-of-pocket health expenditure is the broad topic of this tutorial. Given that topic, which variable in sps should we use as our outcome variable?",
+  learnr2::answer("Our outcome variable is `t2_health_exp_3m` --- the household's reported total out-of-pocket health spending over the three months before the follow-up survey, in Mexican pesos.", correct = TRUE),
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+We will use `t2_health_exp_3m` as our outcome variable.
+
+### Exercise 8
+
+Our treatment variable will be `treatment`, which takes two values. Describe briefly what each value means and how it was manipulated.
+
+```{r}
+#| label: introduction-8
+#| echo: false
+learnr2::question(
+  "Our treatment variable will be treatment, which takes two values. Describe briefly what each value means and how it was manipulated.",
+  learnr2::answer("`treatment` is `Enrolled` if the household was in a community whose Seguro Popular rollout had begun by the time of the follow-up survey, and `Not enrolled` otherwise. The Mexican Ministry of Health manipulated this variable by randomly choosing which communities to roll out first, so households did not select into treatment based on their own characteristics.", correct = TRUE),
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+Any data set can be used to construct a causal model as long as there is at least one covariate that we can, at least in theory, manipulate. It does not matter whether or not anyone did, in fact, manipulate it --- though in this case the Ministry of Health really did.
+
+### Exercise 9
+
+Given our treatment variable, how many potential outcomes are there for each household? Explain why.
+
+```{r}
+#| label: introduction-9
+#| echo: false
+learnr2::question(
+  "Given our treatment variable, how many potential outcomes are there for each household? Explain why.",
+  learnr2::answer("There are two potential outcomes for each household because the treatment takes two values: `Enrolled` and `Not enrolled`. Each household has the spending it would have under enrollment and the spending it would have without enrollment; we observe only one of those, depending on which arm the household ended up in.", correct = TRUE),
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+The same data set can be used to create lots of different models, both causal and predictive. We just use different outcome variables and/or specify different treatments. This is a conceptual frame we apply to data; it is never inherent in the data itself.
+
+### Exercise 10
+
+Pick a single household from the data. Specify the two values its treatment could take, guess the potential outcome under each, and compute the causal effect for that household.
+
+```{r}
+#| label: introduction-10
+#| echo: false
+learnr2::question(
+  "Pick a single household from the data. Specify the two values its treatment could take, guess the potential outcome under each, and compute the causal effect for that household.",
+  learnr2::answer("Take household 102 in our sample. Its treatment value `Enrolled` would yield three-month spending of, say, 400 pesos, while `Not enrolled` would yield 600 pesos. The causal effect on out-of-pocket spending of enrollment versus no enrollment is 400 - 600 = -200 pesos: enrolling reduces this household's spending by 200 pesos. Both numbers are guesses; we observe only one of them in the data.", correct = TRUE),
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+A causal effect is the difference between two potential outcomes. *"Difference"* doesn't have to mean *"subtraction"* --- many potential outcomes are not numbers --- but here both are pesos, so subtraction works.
+
+### Exercise 11
+
+Write a causal question connecting the outcome `t2_health_exp_3m` to `treatment`.
+
+```{r}
+#| label: introduction-11
+#| echo: false
+learnr2::question(
+  "Write a causal question connecting the outcome t2_health_exp_3m to treatment.",
+  learnr2::answer("What is the average causal effect of Seguro Popular enrollment on a household's three-month out-of-pocket health spending?", correct = TRUE),
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+The variable `t2_health_exp_3m` is total household health spending over the three months before the follow-up survey: pharmacy purchases, doctor visits, hospital co-pays, the works. It does *not* include the premium households would have paid for Seguro Popular itself, so the question is about *care-related* spending, not the total cost of getting covered.
+
+
+## Wisdom
+
+
+Data science starts with some broad questions and a data set which might help us to answer them.
+
+The specific question: *What is the average causal effect of Seguro Popular enrollment on a household's three-month out-of-pocket health spending?*
+
+We will work from the Seguro Popular rollout data, available in the `sps` tibble of the **primer.data** package.
+
+### Exercise 1
+
+In your own words, describe the key components of Wisdom when working on a data science problem.
+
+```{r}
+#| label: wisdom-1
+#| echo: false
+learnr2::question(
+  "In your own words, describe the key components of Wisdom when working on a data science problem.",
+  learnr2::answer("Wisdom begins with a question and then moves on to the creation of a Preceptor Table and an examination of our data.", correct = TRUE),
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+> *The combination of some data and an aching desire for an answer does not ensure that a reasonable answer can be extracted from a given body of data.* --- John W. Tukey
+
+### Exercise 2
+
+Define a Preceptor Table.
+
+```{r}
+#| label: wisdom-2
+#| echo: false
+learnr2::question(
+  "Define a Preceptor Table.",
+  learnr2::answer("A Preceptor Table is the smallest possible table of data with rows and columns such that, if there is no missing data, we can easily calculate the quantity of interest.", correct = TRUE),
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+The Preceptor Table only includes the variables mentioned in the question; in causal models there are at least two potential-outcome columns, plus the treatment column.
+
+### Exercise 3
+
+Before we explore the data, we need to prepare it. In `analysis.qmd`, add a new code chunk that builds `x` --- the analysis tibble we will work from for the rest of this tutorial --- by selecting `treatment`, `t2_health_exp_3m`, `age`, `sex`, and `education` from `sps`, dropping any rows with missing values, and recoding `treatment` as a factor with `"Not enrolled"` as the reference level. Then on the next line, print `head(x)`. Render. In the R Terminal, run `show_file("analysis.qmd", chunk = "Last")`. CP/CR.
+
+```{r}
+#| label: wisdom-3
+#| echo: false
+learnr2::question(
+  "Before we explore the data, we need to prepare it. In analysis.qmd, add a new code chunk that builds x --- the analysis tibble we will work from for the rest of this tutorial --- by selecting treatment, t2_health_exp_3m, age, sex, and education from sps, dropping any rows with missing values, and recoding treatment as a factor with \"Not enrolled\" as the reference level. Then on the next line, print head(x). Render. In the R Terminal, run show_file(\"analysis.qmd\", chunk = \"Last\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: wisdom-3-answer
+#| echo: true
+x <- sps |>
+  select(treatment, t2_health_exp_3m, age, sex, education) |>
+  drop_na() |>
+  mutate(treatment = factor(if_else(treatment == 1, "Enrolled", "Not enrolled"),
+                            levels = c("Not enrolled", "Enrolled")))
+head(x)
+```
+
+###
+
+Recoding `treatment` as a factor with `"Not enrolled"` as the reference level makes the regression coefficient in Courage read as *the effect of enrollment relative to no enrollment*, which is the direction we will ultimately want.
+
+### Exercise 4
+
+`x` will be used by every later modeling exercise, so it earns its own cached create chunk. The next three exercises set that up: clean the chunk, turn caching on, add the cache directory to `.gitignore`.
+
+First, clean up. In your chunk from Exercise 3, delete the `head(x)` line at the bottom, leaving just the `x <- sps |> ...` pipeline. Render. In the R Terminal, run `show_file("analysis.qmd", chunk = "Last")`. CP/CR.
+
+```{r}
+#| label: wisdom-4
+#| echo: false
+learnr2::question(
+  "x will be used by every later modeling exercise, so it earns its own cached create chunk. The next three exercises set that up: clean the chunk, turn caching on, add the cache directory to .gitignore. First, clean up. In your chunk from Exercise 3, delete the head(x) line at the bottom, leaving just the x <- sps |> ... pipeline. Render. In the R Terminal, run show_file(\"analysis.qmd\", chunk = \"Last\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+<pre><code>x <- sps |>
+  select(treatment, t2_health_exp_3m, age, sex, education) |>
+  drop_na() |>
+  mutate(treatment = factor(if_else(treatment == 1, "Enrolled", "Not enrolled"),
+                            levels = c("Not enrolled", "Enrolled")))
+</code></pre>
+
+###
+
+A chunk ready to cache should contain only the artifact it builds.
+
+### Exercise 5
+
+Add `#| cache: true` as the first line inside the chunk. Render the QMD. Rendering creates an `analysis_cache/` directory next to your `analysis.qmd`, which holds the saved tibble so Quarto can reload it on subsequent renders rather than re-running the pipeline every time. To confirm the directory is there, run `ls` in the **bash Terminal**. CP/CR.
+
+```{r}
+#| label: wisdom-5
+#| echo: false
+learnr2::question(
+  "Add #| cache: true as the first line inside the chunk. Render the QMD. Rendering creates an analysis_cache/ directory next to your analysis.qmd, which holds the saved tibble so Quarto can reload it on subsequent renders rather than re-running the pipeline every time. To confirm the directory is there, run ls in the bash Terminal. CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+<pre><code>$ ls
+analysis.qmd  analysis_cache  analysis_files  analysis.html
+</code></pre>
+
+###
+
+The 27,569-household pipeline is a couple of seconds; for the heavier model fits later in the curriculum, caching can save much more.
+
+### Exercise 6
+
+The Source Control change count just jumped, because `analysis_cache/` and everything inside it now look like untracked work to git. Cached files should never go to GitHub --- they're machine-specific and regenerated on every render.
+
+Add `analysis_cache` to your `.gitignore` on its own line. In the R Terminal, run `show_file(".gitignore")`. CP/CR.
+
+```{r}
+#| label: wisdom-6
+#| echo: false
+learnr2::question(
+  "The Source Control change count just jumped, because analysis_cache/ and everything inside it now look like untracked work to git. Cached files should never go to GitHub --- they're machine-specific and regenerated on every render. Add analysis_cache to your .gitignore on its own line. In the R Terminal, run show_file(\".gitignore\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+<pre><code>analysis_files
+analysis_cache
+</code></pre>
+
+###
+
+The Source Control change count should drop back to whatever it was before the render.
+
+### Exercise 7
+
+Now that `x` is built, look at the outcome variable on its own. Write R code that creates a density plot of `t2_health_exp_3m` (capped at 5000 pesos so the long tail doesn't crush the plot), with descriptive labels. Paste the code below.
+
+```{r}
+#| label: wisdom-7
+#| echo: false
+learnr2::question(
+  "Now that x is built, look at the outcome variable on its own. Write R code that creates a density plot of t2_health_exp_3m (capped at 5000 pesos so the long tail doesn't crush the plot), with descriptive labels. Paste the code below.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+x |>
+  filter(t2_health_exp_3m <= 5000) |>
+  ggplot(aes(x = t2_health_exp_3m)) +
+  geom_density(fill = "grey70", color = "grey30") +
+  scale_x_continuous(labels = scales::label_dollar(prefix = "$")) +
+  labs(
+    title = "Out-of-Pocket Health Spending in the Seguro Popular Sample",
+    subtitle = "About 40% of households reported no health spending at all",
+    x = "3-month spending (pesos)",
+    y = NULL,
+    caption = "Source: King et al. (2009) Seguro Popular rollout via primer.data"
+  ) +
+  theme_minimal() +
+  theme(axis.text.y  = element_blank(),
+        axis.ticks.y = element_blank())
+```
+
+###
+
+```{r}
+#| label: wisdom-shown-1
+#| echo: false
+#| message: false
+#| warning: false
+x |>
+  filter(t2_health_exp_3m <= 5000) |>
+  ggplot(aes(x = t2_health_exp_3m)) +
+  geom_density(fill = "grey70", color = "grey30") +
+  scale_x_continuous(labels = scales::label_dollar(prefix = "$")) +
+  labs(
+    title = "Out-of-Pocket Health Spending in the Seguro Popular Sample",
+    subtitle = "About 40% of households reported no health spending at all",
+    x = "3-month spending (pesos)",
+    y = NULL,
+    caption = "Source: King et al. (2009) Seguro Popular rollout via primer.data"
+  ) +
+  theme_minimal() +
+  theme(axis.text.y  = element_blank(),
+        axis.ticks.y = element_blank())
+```
+
+### Exercise 8
+
+You have just seen how the outcome is distributed on its own. Now look at how `t2_health_exp_3m` differs between the treatment and control groups. Write R code that plots `t2_health_exp_3m` by `treatment` as a jitter plot, with `treatment` on the x-axis and the outcome on the y-axis (capped at 5000 pesos so the long tail doesn't crush the plot), plus a point showing the group mean. Paste the code below.
+
+```{r}
+#| label: wisdom-8
+#| echo: false
+learnr2::question(
+  "You have just seen how the outcome is distributed on its own. Now look at how t2_health_exp_3m differs between the treatment and control groups. Write R code that plots t2_health_exp_3m by treatment as a jitter plot, with treatment on the x-axis and the outcome on the y-axis (capped at 5000 pesos so the long tail doesn't crush the plot), plus a point showing the group mean. Paste the code below.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+x |>
+  filter(t2_health_exp_3m <= 5000) |>
+  ggplot(aes(x = treatment, y = t2_health_exp_3m)) +
+  geom_jitter(width = 0.2, alpha = 0.4) +
+  stat_summary(fun = mean, geom = "point", size = 4, color = "steelblue") +
+  scale_y_continuous(labels = scales::label_dollar(prefix = "$")) +
+  labs(
+    title = "Out-of-Pocket Spending by Enrollment Status",
+    subtitle = "Enrolled households spent about $40 less on average --- a small difference against a wide spread",
+    x = "Treatment",
+    y = "3-month spending (pesos)",
+    caption = "Source: King et al. (2009) Seguro Popular rollout via primer.data"
+  ) +
+  theme_minimal()
+```
+
+###
+
+```{r}
+#| label: wisdom-shown-2
+#| echo: false
+#| message: false
+#| warning: false
+x |>
+  filter(t2_health_exp_3m <= 5000) |>
+  ggplot(aes(x = treatment, y = t2_health_exp_3m)) +
+  geom_jitter(width = 0.2, alpha = 0.4) +
+  stat_summary(fun = mean, geom = "point", size = 4, color = "steelblue") +
+  scale_y_continuous(labels = scales::label_dollar(prefix = "$")) +
+  labs(
+    title = "Out-of-Pocket Spending by Enrollment Status",
+    subtitle = "Enrolled households spent about $40 less on average --- a small difference against a wide spread",
+    x = "Treatment",
+    y = "3-month spending (pesos)",
+    caption = "Source: King et al. (2009) Seguro Popular rollout via primer.data"
+  ) +
+  theme_minimal()
+```
+
+### Exercise 9
+
+Describe the key components of Preceptor Tables in general, without worrying about this specific problem. Use words like "units," "outcomes," and "covariates."
+
+```{r}
+#| label: wisdom-9
+#| echo: false
+learnr2::question(
+  "Describe the key components of Preceptor Tables in general, without worrying about this specific problem. Use words like \"units,\" \"outcomes,\" and \"covariates.\"",
+  learnr2::answer("The rows of the Preceptor Table are the units. The outcome is at least one of the columns. If the problem is causal, there will be at least two (potential) outcome columns. The other columns are covariates. If the problem is causal, at least one of the covariates will be considered a treatment.", correct = TRUE),
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+This problem is causal, so one of the covariates is a treatment. In our problem, the treatment is `treatment` --- whether a household had enrolled in Seguro Popular by the follow-up survey. There is a potential outcome for each of the two possible values of the treatment.
+
+### Exercise 10
+
+What are the units for this problem?
+
+```{r}
+#| label: wisdom-10
+#| echo: false
+learnr2::question(
+  "What are the units for this problem?",
+  learnr2::answer("Each row is one household in the universe of households eligible for Seguro Popular at the time of the evaluation (2005--06). The original survey covered about 50,000 households across 74 randomized communities; our analysis sample is the 27,569-row `sps` tibble of follow-up survey records, restricted to households with complete data on treatment, follow-up spending, age, sex, and education.", correct = TRUE),
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+Specifying the unit forces a question precise enough to answer. We model households here, but a policy maker really cares about aggregate consequences across families.
+
+### Exercise 11
+
+What is the outcome variable for this problem?
+
+```{r}
+#| label: wisdom-11
+#| echo: false
+learnr2::question(
+  "What is the outcome variable for this problem?",
+  learnr2::answer("Keep track of two outcome variables: the one in our Preceptor Table and the one in our data. In this case, both are `t2_health_exp_3m` --- the household's total out-of-pocket health spending over the three months prior to the follow-up survey, in Mexican pesos. The variable is bounded below by zero and has a long right tail (most households spend little; a few spend a great deal).", correct = TRUE),
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+The outcome we really care about --- *"did enrollment relieve financial strain on Mexican families?"* --- is fuzzier than what `t2_health_exp_3m` measures. The variable captures pesos out the door but not, say, foregone care or borrowing.
+
+### Exercise 12
+
+What is a covariate which you think might be useful for this problem, regardless of whether or not it might be included in the data?
+
+```{r}
+#| label: wisdom-12
+#| echo: false
+learnr2::question(
+  "What is a covariate which you think might be useful for this problem, regardless of whether or not it might be included in the data?",
+  learnr2::answer("Household income is a strong candidate. Lower-income households presumably benefit more in absolute terms from enrollment because they were spending a larger share of disposable income on health. We don't have direct income in our data, but `education` is a plausible proxy.", correct = TRUE),
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+The term *covariates* is used in three ways: variables that *might* matter, variables we have data for, and variables we end up putting in the model. Most of the candidates a researcher lists never make it into the final model.
+
+### Exercise 13
+
+What is the treatment for this problem?
+
+```{r}
+#| label: wisdom-13
+#| echo: false
+learnr2::question(
+  "What is the treatment for this problem?",
+  learnr2::answer("The treatment is `treatment`, which takes the values `Enrolled` and `Not enrolled`. The Ministry of Health manipulated treatment by random assignment of the rollout to communities; our `treatment` variable records, at follow-up, whether a household's community had been treated.", correct = TRUE),
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+A treatment is just another covariate which, for the purposes of this specific problem, we are assuming can be manipulated. Because the assignment was randomized, the *can* in *"can be manipulated"* is real here, not hypothetical.
+
+### Exercise 14
+
+What moment in time does the Preceptor Table refer to?
+
+```{r}
+#| label: wisdom-14
+#| echo: false
+learnr2::question(
+  "What moment in time does the Preceptor Table refer to?",
+  learnr2::answer("The follow-up survey window in 2005--06: roughly ten months after the rollout began. Our outcome (`t2_health_exp_3m`) refers to the three months before that follow-up moment.", correct = TRUE),
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+A Preceptor Table can never really refer to an exact instant in time. The follow-up was a survey window, not a single moment.
+
+### Exercise 15
+
+Describe in words the Preceptor Table for this problem.
+
+```{r}
+#| label: wisdom-15
+#| echo: false
+learnr2::question(
+  "Describe in words the Preceptor Table for this problem.",
+  learnr2::answer("The Preceptor Table has four columns: one identifying each household, two potential-outcome columns (`Spending if Enrolled` and `Spending if Not Enrolled`), and one treatment column (`Treatment`). Each row represents one household at the time of the Seguro Popular follow-up survey. For each household, only one potential outcome is observable; the other --- the counterfactual --- is unknown, and the Preceptor Table marks it as such.", correct = TRUE),
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: wisdom-shown-3
+#| echo: false
+#| results: asis
+hatch <- function(x) {
+  paste0(
+    '<span style="background-image: repeating-linear-gradient(',
+    '45deg, rgba(0,0,0,0.12) 0 1px, transparent 1px 6px);',
+    ' padding: 6px 10px; margin: -6px -10px; display: block;">',
+    x, '</span>'
+  )
+}
+
+pre_tibble <- tibble::tribble(
+  ~`Household`,           ~`Spending if Enrolled`, ~`Spending if Not Enrolled`, ~`Treatment`,
+  "Hidalgo (#102)",       "$420",                  "$680",                      "Enrolled",
+  "Ramirez (#247)",       "$0",                    "$120",                      "Not enrolled",
+  "...",                  "...",                   "...",                       "...",
+  "Castaneda (#491)",     "$1,800",                "$1,500",                    "Enrolled"
+)
+
+pre_title_footnote     <- "If all the information in this table were available, we could answer the question: What is the average causal effect of Seguro Popular enrollment on a household's three-month out-of-pocket health spending?"
+pre_units_footnote     <- "Each row is one household at the time of the 2005--06 Seguro Popular follow-up survey. The original study surveyed tens of thousands of households across 74 randomized communities."
+pre_outcome_footnote   <- "Out-of-pocket health spending in pesos, summed over the three months before the follow-up survey. The two columns hold each household's potential outcomes under the two values of treatment. The cross-hatched cell in each row marks the unobservable potential outcome --- the spending the household would have had under the treatment it did not actually receive."
+pre_treatment_footnote <- "The treatment is `Enrolled` if the household's community had received Seguro Popular by the follow-up survey, `Not enrolled` otherwise. The randomization was at the community level, not the household level."
+pre_effect_footnote    <- "Ramirez's causal effect is $0 - $120 = -$120: enrollment reduced this household's three-month spending by 120 pesos. The Preceptor Table shows the unobservable truth, so this is the actual causal effect for this household, not an estimate."
+
+pre_gt_html <- gt::gt(pre_tibble, id = "preceptor_tbl") |>
+  gt::tab_header(title = "Preceptor Table") |>
+  gt::tab_spanner(label = "Unit", id = "unit_span",
+                  columns = c(`Household`)) |>
+  gt::tab_spanner(label = "Potential Outcomes", id = "outcome_span",
+                  columns = c(`Spending if Enrolled`, `Spending if Not Enrolled`)) |>
+  gt::tab_spanner(label = "Treatment", id = "treatment_span",
+                  columns = c(`Treatment`)) |>
+  gt::cols_align(align = "left",  columns = c(`Household`, `Treatment`)) |>
+  gt::cols_align(align = "right", columns = c(`Spending if Enrolled`, `Spending if Not Enrolled`)) |>
+  gt::fmt_markdown(columns = gt::everything()) |>
+  gt::tab_options(
+    heading.title.font.size   = "1.5em",
+    heading.title.font.weight = "bolder",
+    column_labels.font.weight = "normal"
+  ) |>
+  gt::tab_style(
+    style = gt::cell_text(weight = "bold"),
+    locations = gt::cells_column_spanners()
+  ) |>
+  gt::tab_style(
+    style = gt::cell_text(align = "left"),
+    locations = gt::cells_column_spanners(spanners = c("unit_span", "treatment_span"))
+  ) |>
+  gt::tab_style(
+    style = gt::cell_text(align = "right"),
+    locations = gt::cells_column_spanners(spanners = "outcome_span")
+  ) |>
+  gt::text_transform(
+    locations = gt::cells_body(columns = `Spending if Not Enrolled`, rows = c(1, 4)),
+    fn = function(x) hatch(x)
+  ) |>
+  gt::text_transform(
+    locations = gt::cells_body(columns = `Spending if Enrolled`, rows = 2),
+    fn = function(x) hatch(x)
+  ) |>
+  gt::tab_footnote(footnote = pre_title_footnote,
+                   locations = gt::cells_title()) |>
+  gt::tab_footnote(footnote = pre_units_footnote,
+                   locations = gt::cells_column_spanners(spanners = "unit_span")) |>
+  gt::tab_footnote(footnote = pre_outcome_footnote,
+                   locations = gt::cells_column_spanners(spanners = "outcome_span")) |>
+  gt::tab_footnote(footnote = pre_treatment_footnote,
+                   locations = gt::cells_column_spanners(spanners = "treatment_span")) |>
+  gt::tab_footnote(footnote = pre_effect_footnote,
+                   locations = gt::cells_body(columns = `Household`, rows = 2)) |>
+  gt::opt_css(
+    css = "
+      #preceptor_tbl .gt_footnote {
+        max-width: 1px;
+        word-break: break-word;
+      }
+    "
+  ) |>
+  gt::as_raw_html(inline_css = FALSE)
+
+cat(
+  "```{=html}\n",
+  '<div style="display: inline-block; width: auto; max-width: 100%;">',
+  pre_gt_html,
+  "</div>\n",
+  "```\n",
+  sep = ""
+)
+```
+
+### Exercise 16
+
+Take a moment to confirm the structure of our analysis sample. In `analysis.qmd`, add a chunk that runs `x |> count(treatment)`. Render. In the R Terminal, run `show_file("analysis.qmd", chunk = "Last")`. CP/CR.
+
+```{r}
+#| label: wisdom-16
+#| echo: false
+learnr2::question(
+  "Take a moment to confirm the structure of our analysis sample. In analysis.qmd, add a chunk that runs x |> count(treatment). Render. In the R Terminal, run show_file(\"analysis.qmd\", chunk = \"Last\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: wisdom-16-answer
+#| echo: true
+x |> count(treatment)
+```
+
+###
+
+The sample is well-balanced between the two arms because randomization was at the community level and the 27,569-row analysis sample inherits that balance --- about 13,700 households in each arm. With this much data, the standard error on the treatment coefficient will be small enough to detect a real effect even though the underlying average effect is itself small in peso terms.
+
+### Exercise 17
+
+Write the first two sentences of the summary paragraph. The first introduces the topic; the second introduces the data and the specific question.
+
+```{r}
+#| label: wisdom-17
+#| echo: false
+learnr2::question(
+  "Write the first two sentences of the summary paragraph. The first introduces the topic; the second introduces the data and the specific question.",
+  learnr2::answer("Households' out-of-pocket spending on health care is a key marker of financial vulnerability. Using the 27,569-household follow-up sample from Mexico's 2005--06 randomized evaluation of Seguro Popular, we estimate the average causal effect of enrollment on three-month out-of-pocket spending.", correct = TRUE),
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+Read our answer. It will not be the same as yours. You can change your answer to incorporate some of our ideas, but do not copy/paste exactly. Add your two sentences to the summary paragraph in your QMD. Render the QMD.
+
+
+## Justice
+
+
+Wisdom gives us the Preceptor Table and the data.
+
+```{r}
+#| label: justice-shown-1
+#| echo: false
+#| results: asis
+pre_tibble_j <- tibble::tribble(
+  ~`Household`,           ~`Spending if Enrolled`, ~`Spending if Not Enrolled`, ~`Treatment`,
+  "Hidalgo (#102)",       "$420",                  "$680",                      "Enrolled",
+  "Ramirez (#247)",       "$0",                    "$120",                      "Not enrolled",
+  "...",                  "...",                   "...",                       "...",
+  "Castaneda (#491)",     "$1,800",                "$1,500",                    "Enrolled"
+)
+
+pre_title_footnote_j     <- "If all the information in this table were available, we could answer the question: What is the average causal effect of Seguro Popular enrollment on a household's three-month out-of-pocket health spending?"
+pre_units_footnote_j     <- "Each row is one household at the time of the 2005--06 follow-up survey."
+pre_outcome_footnote_j   <- "Three-month out-of-pocket spending in pesos; hatched cells are unobservable counterfactuals."
+pre_treatment_footnote_j <- "Community-level Seguro Popular enrollment, 'Enrolled' or 'Not enrolled'."
+pre_effect_footnote_j    <- "Ramirez's causal effect is $0 - $120 = -$120 pesos."
+
+pre_gt_html_j <- gt::gt(pre_tibble_j, id = "preceptor_tbl_justice") |>
+  gt::tab_header(title = "Preceptor Table") |>
+  gt::tab_spanner(label = "Unit", id = "unit_span",
+                  columns = c(`Household`)) |>
+  gt::tab_spanner(label = "Potential Outcomes", id = "outcome_span",
+                  columns = c(`Spending if Enrolled`, `Spending if Not Enrolled`)) |>
+  gt::tab_spanner(label = "Treatment", id = "treatment_span",
+                  columns = c(`Treatment`)) |>
+  gt::cols_align(align = "left",  columns = c(`Household`, `Treatment`)) |>
+  gt::cols_align(align = "right", columns = c(`Spending if Enrolled`, `Spending if Not Enrolled`)) |>
+  gt::fmt_markdown(columns = gt::everything()) |>
+  gt::tab_options(
+    heading.title.font.size   = "1.5em",
+    heading.title.font.weight = "bolder",
+    column_labels.font.weight = "normal"
+  ) |>
+  gt::tab_style(
+    style = gt::cell_text(weight = "bold"),
+    locations = gt::cells_column_spanners()
+  ) |>
+  gt::tab_style(
+    style = gt::cell_text(align = "left"),
+    locations = gt::cells_column_spanners(spanners = c("unit_span", "treatment_span"))
+  ) |>
+  gt::tab_style(
+    style = gt::cell_text(align = "right"),
+    locations = gt::cells_column_spanners(spanners = "outcome_span")
+  ) |>
+  gt::text_transform(
+    locations = gt::cells_body(columns = `Spending if Not Enrolled`, rows = c(1, 4)),
+    fn = function(x) hatch(x)
+  ) |>
+  gt::text_transform(
+    locations = gt::cells_body(columns = `Spending if Enrolled`, rows = 2),
+    fn = function(x) hatch(x)
+  ) |>
+  gt::tab_footnote(footnote = pre_title_footnote_j,
+                   locations = gt::cells_title()) |>
+  gt::tab_footnote(footnote = pre_units_footnote_j,
+                   locations = gt::cells_column_spanners(spanners = "unit_span")) |>
+  gt::tab_footnote(footnote = pre_outcome_footnote_j,
+                   locations = gt::cells_column_spanners(spanners = "outcome_span")) |>
+  gt::tab_footnote(footnote = pre_treatment_footnote_j,
+                   locations = gt::cells_column_spanners(spanners = "treatment_span")) |>
+  gt::tab_footnote(footnote = pre_effect_footnote_j,
+                   locations = gt::cells_body(columns = `Household`, rows = 2)) |>
+  gt::opt_css(
+    css = "
+      #preceptor_tbl_justice .gt_footnote {
+        max-width: 1px;
+        word-break: break-word;
+      }
+    "
+  ) |>
+  gt::as_raw_html(inline_css = FALSE)
+
+cat(
+  "```{=html}\n",
+  '<div style="display: inline-block; width: auto; max-width: 100%;">',
+  pre_gt_html_j,
+  "</div>\n",
+  "```\n",
+  sep = ""
+)
+```
+
+```{r}
+#| label: justice-shown-2
+#| echo: false
+#| results: asis
+data_tibble <- tibble::tribble(
+  ~`Household`,           ~`Year`, ~`3-month Spending`, ~`Treatment`, ~`Age`, ~`Sex`,
+  "Hidalgo (#102)",       "2005",  "$420",              "Enrolled",   "44",   "Female",
+  "Ramirez (#247)",       "2005",  "$120",              "Not enrolled","51",  "Male",
+  "...",                  "...",   "...",               "...",        "...",  "...",
+  "Castaneda (#491)",     "2005",  "$1,800",            "Enrolled",   "32",   "Female"
+)
+
+data_title_footnote     <- "Mexican Ministry of Health Seguro Popular evaluation, 2005--06 (King et al. 2009). About 50,000 surveyed households across 74 randomized communities; the 27,569-row `sps` tibble holds the follow-up records with complete data on treatment, three-month spending, age, sex, and education."
+data_units_footnote     <- "Each row is one household at the time of the 2005--06 follow-up survey. The example rows above use real names and ID numbers chosen to span the spending range; missing rows represent the other 27,566 households not shown."
+data_outcome_footnote   <- "Three-month total out-of-pocket health spending, in Mexican pesos, recorded at follow-up. Self-reported and bounded below by zero, with a long right tail."
+data_treatment_footnote <- "Whether the household's community had received Seguro Popular by the follow-up survey, recorded as `Enrolled` or `Not enrolled`. Random assignment was at the community level."
+data_covariate_footnote <- "Household head's age in years and self-reported sex."
+
+data_gt_html <- gt::gt(data_tibble, id = "data_tbl") |>
+  gt::tab_header(title = "Data: Mexican Seguro Popular Rollout, 2005--06") |>
+  gt::tab_spanner(label = "Unit/Time", id = "unit_span",
+                  columns = c(`Household`, `Year`)) |>
+  gt::tab_spanner(label = "Outcome", id = "outcome_span",
+                  columns = c(`3-month Spending`)) |>
+  gt::tab_spanner(label = "Treatment", id = "treatment_span",
+                  columns = c(`Treatment`)) |>
+  gt::tab_spanner(label = "Covariates", id = "covariates_span",
+                  columns = c(`Age`, `Sex`)) |>
+  gt::cols_align(align = "left",  columns = c(`Household`, `Treatment`, `Sex`)) |>
+  gt::cols_align(align = "right", columns = c(`Year`, `3-month Spending`, `Age`)) |>
+  gt::fmt_markdown(columns = gt::everything()) |>
+  gt::tab_options(
+    heading.title.font.size   = "1.5em",
+    heading.title.font.weight = "bolder",
+    column_labels.font.weight = "normal"
+  ) |>
+  gt::tab_style(
+    style = gt::cell_text(weight = "bold"),
+    locations = gt::cells_column_spanners()
+  ) |>
+  gt::tab_style(
+    style = gt::cell_text(align = "left"),
+    locations = gt::cells_column_spanners(spanners = c("unit_span", "treatment_span", "covariates_span"))
+  ) |>
+  gt::tab_style(
+    style = gt::cell_text(align = "right"),
+    locations = gt::cells_column_spanners(spanners = "outcome_span")
+  ) |>
+  gt::tab_footnote(footnote = data_title_footnote,
+                   locations = gt::cells_title()) |>
+  gt::tab_footnote(footnote = data_units_footnote,
+                   locations = gt::cells_column_spanners(spanners = "unit_span")) |>
+  gt::tab_footnote(footnote = data_outcome_footnote,
+                   locations = gt::cells_column_spanners(spanners = "outcome_span")) |>
+  gt::tab_footnote(footnote = data_treatment_footnote,
+                   locations = gt::cells_column_spanners(spanners = "treatment_span")) |>
+  gt::tab_footnote(footnote = data_covariate_footnote,
+                   locations = gt::cells_column_spanners(spanners = "covariates_span")) |>
+  gt::opt_css(
+    css = "
+      #data_tbl .gt_footnote {
+        max-width: 1px;
+        word-break: break-word;
+      }
+    "
+  ) |>
+  gt::as_raw_html(inline_css = FALSE)
+
+cat(
+  "```{=html}\n",
+  '<div style="display: inline-block; width: auto; max-width: 100%;">',
+  data_gt_html,
+  "</div>\n",
+  "```\n",
+  sep = ""
+)
+```
+
+### Exercise 1
+
+In your own words, describe the components of Justice when working on a data science problem.
+
+```{r}
+#| label: justice-1
+#| echo: false
+learnr2::question(
+  "In your own words, describe the components of Justice when working on a data science problem.",
+  learnr2::answer("Justice reviews the Population Table and selects the formula for the data generating mechanism.", correct = TRUE),
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+Justice is about concerns that you (or your critics) might have, reasons why the model you create might not work as well as you hope. The exercises that follow walk through several such concerns by name. Justice also picks the formula for the data generating mechanism --- different outcome variables call for different formulas, a piece that gets more technical names in later tutorials.
+
+### Exercise 2
+
+In your own words, define "validity" as we use the term.
+
+```{r}
+#| label: justice-2
+#| echo: false
+learnr2::question(
+  "In your own words, define \"validity\" as we use the term.",
+  learnr2::answer("Validity is the consistency, or lack thereof, in the columns of the data set and the corresponding columns in the Preceptor Table.", correct = TRUE),
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+Validity is always about the columns. Just because two columns share a name does not mean they are the same thing.
+
+### Exercise 3
+
+Provide one reason why the assumption of validity might not hold for the outcome variable `t2_health_exp_3m` or for the treatment.
+
+```{r}
+#| label: justice-3
+#| echo: false
+learnr2::question(
+  "Provide one reason why the assumption of validity might not hold for the outcome variable t2_health_exp_3m or for the treatment.",
+  learnr2::answer("The `t2_health_exp_3m` column in the data is a self-reported spending total over the prior three months, with all the recall error that implies. The `Spending if [treatment]` columns in the Preceptor Table are the actual amounts the household paid; the two columns measure the same concept only if recall is unbiased on average. Households facing financial strain may underreport (to seem to be coping) or overreport (to express grievance), so the data column may not match the Preceptor Table column it is meant to stand in for.", correct = TRUE),
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+Validity, if true, allows us to construct the Population Table. Self-reported spending is always a noisy proxy for actual spending; the question is whether the noise is unbiased.
+
+### Exercise 4
+
+In your own words, define a Population Table.
+
+```{r}
+#| label: justice-4
+#| echo: false
+learnr2::question(
+  "In your own words, define a Population Table.",
+  learnr2::answer("The Population Table includes a row for each unit/time combination in the underlying population from which both the Preceptor Table and the data are drawn.", correct = TRUE),
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+The Population Table is almost always much bigger than the data and the Preceptor Table combined.
+
+### Exercise 5
+
+Specify the unit/time combinations which define each row in this Population Table.
+
+```{r}
+#| label: justice-5
+#| echo: false
+learnr2::question(
+  "Specify the unit/time combinations which define each row in this Population Table.",
+  learnr2::answer("Each row is one household at one point in time. Data rows are the 27,569 households in our Seguro Popular analysis subset, surveyed in 2005--06. Preceptor rows are the same population of Mexican households in 2005--06 (the universe the original survey sampled from); because both blocks share era and target population, our example rows happen to be the same three households shown twice --- once with the observed potential outcome and once with both potential outcomes filled in.", correct = TRUE),
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: justice-shown-3
+#| echo: false
+#| results: asis
+pop_tibble <- tibble::tribble(
+  ~Source    , ~`Household`,            ~`Year`, ~`Spending if Enrolled`, ~`Spending if Not Enrolled`, ~`Treatment`,
+  "..."      , "...",                   "..."  , "...",                   "...",                       "...",
+  "Data"     , "Hidalgo (#102)",        "2005" , "$420",                  "...",                       "Enrolled",
+  "Data"     , "Ramirez (#247)",        "2005" , "...",                   "$120",                      "Not enrolled",
+  "Data"     , "...",                   "..."  , "...",                   "...",                       "...",
+  "Data"     , "Castaneda (#491)",      "2005" , "$1,800",                "...",                       "Enrolled",
+  "..."      , "...",                   "..."  , "...",                   "...",                       "...",
+  "Preceptor", "Hidalgo (#102)",        "2005" , "$420",                  "$680",                      "Enrolled",
+  "Preceptor", "Ramirez (#247)",        "2005" , "$0",                    "$120",                      "Not enrolled",
+  "Preceptor", "...",                   "..."  , "...",                   "...",                       "...",
+  "Preceptor", "Castaneda (#491)",      "2005" , "$1,800",                "$1,500",                    "Enrolled",
+  "..."      , "...",                   "..."  , "...",                   "...",                       "..."
+)
+
+pop_title_footnote     <- "This table combines the King et al. (2009) evaluation data with the Preceptor Table's potential-outcomes view of the same households, both drawn from the population of Mexican households eligible for Seguro Popular in 2005--06."
+pop_units_footnote     <- "Each row is one household at one point in time. Data and Preceptor rows refer to the same households in the same 2005--06 follow-up window, since the randomized evaluation IS our experiment. The same three example households appear in both blocks."
+pop_outcome_footnote   <- "Three-month out-of-pocket spending in pesos. In Data rows, only the potential outcome corresponding to the household's actual treatment was observed; the counterfactual is shown as '...' because no one measured it. In Preceptor rows, both potential outcomes are filled in --- the unobservable one hatched --- because the Preceptor rows show the unobservable truth."
+pop_treatment_footnote <- "Whether the household's community had received Seguro Popular by the follow-up survey. Same randomized, community-level assignment in both blocks --- which is what makes the Data and Preceptor blocks compatible."
+pop_effect_footnote    <- "Ramirez's causal effect is $0 - $120 = -$120: enrollment reduced this household's three-month spending by 120 pesos. Because the Preceptor rows show the unobservable truth, this is the actual causal effect for this household, not an estimate."
+
+pop_gt_html <- gt::gt(pop_tibble, id = "population_tbl") |>
+  gt::tab_header(title = "Population Table") |>
+  gt::tab_spanner(label = "Unit/Time", id = "unit_span",
+                  columns = c(`Household`, `Year`)) |>
+  gt::tab_spanner(label = "Potential Outcomes", id = "outcome_span",
+                  columns = c(`Spending if Enrolled`, `Spending if Not Enrolled`)) |>
+  gt::tab_spanner(label = "Treatment", id = "treatment_span",
+                  columns = c(`Treatment`)) |>
+  gt::cols_align(align = "left",  columns = c(`Source`, `Household`, `Treatment`)) |>
+  gt::cols_align(align = "right", columns = c(`Year`, `Spending if Enrolled`, `Spending if Not Enrolled`)) |>
+  gt::fmt_markdown(columns = gt::everything()) |>
+  gt::tab_options(
+    heading.title.font.size   = "1.5em",
+    heading.title.font.weight = "bolder",
+    column_labels.font.weight = "normal"
+  ) |>
+  gt::tab_style(
+    style = gt::cell_text(weight = "bold"),
+    locations = gt::cells_column_spanners()
+  ) |>
+  gt::tab_style(
+    style = gt::cell_text(align = "left"),
+    locations = gt::cells_column_spanners(spanners = c("unit_span", "treatment_span"))
+  ) |>
+  gt::tab_style(
+    style = gt::cell_text(align = "right"),
+    locations = gt::cells_column_spanners(spanners = "outcome_span")
+  ) |>
+  gt::text_transform(
+    locations = gt::cells_body(columns = `Spending if Not Enrolled`, rows = c(7, 10)),
+    fn = function(x) hatch(x)
+  ) |>
+  gt::text_transform(
+    locations = gt::cells_body(columns = `Spending if Enrolled`, rows = 8),
+    fn = function(x) hatch(x)
+  ) |>
+  gt::tab_footnote(footnote = pop_title_footnote,
+                   locations = gt::cells_title()) |>
+  gt::tab_footnote(footnote = pop_units_footnote,
+                   locations = gt::cells_column_spanners(spanners = "unit_span")) |>
+  gt::tab_footnote(footnote = pop_outcome_footnote,
+                   locations = gt::cells_column_spanners(spanners = "outcome_span")) |>
+  gt::tab_footnote(footnote = pop_treatment_footnote,
+                   locations = gt::cells_column_spanners(spanners = "treatment_span")) |>
+  gt::tab_footnote(footnote = pop_effect_footnote,
+                   locations = gt::cells_body(columns = `Household`, rows = 8)) |>
+  gt::opt_css(
+    css = "
+      #population_tbl .gt_footnote {
+        max-width: 1px;
+        word-break: break-word;
+      }
+    "
+  ) |>
+  gt::as_raw_html(inline_css = FALSE)
+
+cat(
+  "```{=html}\n",
+  '<div style="display: inline-block; width: auto; max-width: 100%;">',
+  pop_gt_html,
+  "</div>\n",
+  "```\n",
+  sep = ""
+)
+```
+
+### Exercise 6
+
+In your own words, define the assumption of "stability."
+
+```{r}
+#| label: justice-6
+#| echo: false
+learnr2::question(
+  "In your own words, define the assumption of \"stability.\"",
+  learnr2::answer("Stability means that the relationship between the columns in the Population Table is the same for three categories of rows: the data, the Preceptor Table, and the larger population from which both are drawn.", correct = TRUE),
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+The most natural way for stability to fail is *time*: data from one era used to answer a question about another era. Here our Data and Preceptor rows share the 2005--06 Seguro Popular follow-up window, so the time gap is essentially zero. The next exercise sharpens what *"the relationship"* really means.
+
+### Exercise 7
+
+Provide one reason why stability might not hold in this case.
+
+```{r}
+#| label: justice-7
+#| echo: false
+learnr2::question(
+  "Provide one reason why stability might not hold in this case.",
+  learnr2::answer("The communities randomized into the rollout were drawn from the country's poorest and least-served regions. The causal effect of enrollment in those communities --- where uninsured spending was already a real burden --- may be different (probably larger) than the causal effect would be in wealthier urban communities. If the parameter of interest is the average causal effect for the whole population, our analysis sample may estimate something other than that, because the slope of spending on treatment may differ across regions.", correct = TRUE),
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+A change in the *distribution* of any single variable does not, by itself, violate stability. The mean spending could differ between regions; the mix of household sizes could differ; the age distribution of household heads could differ. None of those would violate stability on their own. What violates stability is a change in the *parameter* connecting treatment to spending --- the slope, the causal-effect coefficient. Distribution shifts are everywhere; parameter shifts are what hurt us.
+
+### Exercise 8
+
+We use our data to make inferences about the overall population. We use information about the population to make inferences about the Preceptor Table: Data → Population → Preceptor Table. In your own words, define the assumption of "representativeness."
+
+```{r}
+#| label: justice-8
+#| echo: false
+learnr2::question(
+  "We use our data to make inferences about the overall population. We use information about the population to make inferences about the Preceptor Table: Data → Population → Preceptor Table. In your own words, define the assumption of \"representativeness.\"",
+  learnr2::answer("Representativeness, or the lack thereof, concerns two relationships among the rows in the Population Table. The first is between the data and the other rows. The second is between the other rows and the Preceptor Table.", correct = TRUE),
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+Ideally we would like both the Preceptor Table and the data to be random samples from the population. Here the Ministry randomized treatment assignment but not survey participation: which households actually answered the follow-up survey is a different selection process from which communities were treated.
+
+### Exercise 9
+
+Provide one reason, involving the relationship between the data and the population, why representativeness might not hold.
+
+```{r}
+#| label: justice-9
+#| echo: false
+learnr2::question(
+  "Provide one reason, involving the relationship between the data and the population, why representativeness might not hold.",
+  learnr2::answer("Households that answered both the baseline and follow-up surveys are not a random sample of all eligible households. Households that moved, dissolved, or refused the follow-up are systematically absent --- and their absence is plausibly correlated with health-spending pressure (a household that fell into financial crisis between waves may be more likely to drop out). Our 27,569-row sample inherits whatever attrition pattern was in the original survey dataset, and may underrepresent households for whom the program would have mattered most.", correct = TRUE),
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+A non-representative sample doesn't *guarantee* a biased estimate --- the bias might wash out by chance. But "by chance" is the only mechanism left to defend the estimate, and we have no principled reason to expect it to work in our favor. Representativeness also has a *second* link, between the population and the Preceptor Table, which later tutorials will exercise; for this tutorial the data-to-population link is the focus.
+
+### Exercise 10
+
+In your own words, define the assumption of "unconfoundedness."
+
+```{r}
+#| label: justice-10
+#| echo: false
+learnr2::question(
+  "In your own words, define the assumption of \"unconfoundedness.\"",
+  learnr2::answer("Unconfoundedness means that the treatment assignment is independent of the potential outcomes, when we condition on pre-treatment covariates.", correct = TRUE),
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+This assumption is only relevant for causal models. We describe a model as *confounded* if it is not true. The easiest way to ensure unconfoundedness is to assign treatment randomly --- which the Mexican Ministry of Health actually did here, rolling out Seguro Popular into communities chosen at random.
+
+### Exercise 11
+
+Provide one reason why the assumption of unconfoundedness might not be true (or might be weaker than it looks) in this case.
+
+```{r}
+#| label: justice-11
+#| echo: false
+learnr2::question(
+  "Provide one reason why the assumption of unconfoundedness might not be true (or might be weaker than it looks) in this case.",
+  learnr2::answer("Randomization in the Seguro Popular rollout was at the community level, not the household level. Within a treated community, every household was offered enrollment, but actual sign-up was voluntary. Households that signed up may differ from households in the same community that did not --- in unobserved ways like trust in government, prior insurance experience, or chronic-illness burden. So while the intent-to-treat comparison (any household in a treated community vs. any in a control community) is unconfounded by design, the comparison many policy analysts actually want (enrolled households vs. eligible-but-not-enrolled) involves a self-selected step that randomization does not protect.", correct = TRUE),
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+The great advantage of randomization is that it guarantees unconfoundedness *for the assignment that was randomized*. When the variable we ultimately care about (actual enrollment) sits one step downstream of the randomized variable (community assignment), randomization gets us most of the way --- but not all of it.
+
+### Exercise 12
+
+A statistical model consists of two parts: the probability family and the link function. The probability family is the probability distribution that generates the randomness in our data. Our outcome variable is `t2_health_exp_3m` --- a continuous quantity (pesos). What probability family should we use?
+
+```{r}
+#| label: justice-12
+#| echo: false
+learnr2::question(
+  "A statistical model consists of two parts: the probability family and the link function. The probability family is the probability distribution that generates the randomness in our data. Our outcome variable is t2_health_exp_3m --- a continuous quantity (pesos). What probability family should we use?",
+  learnr2::answer("Normal: $Y \\sim N(\\mu, \\sigma^2)$. The Normal distribution is the standard choice for continuous outcomes, even when --- as here --- the empirical distribution is right-skewed with a heavy zero-spending mode.", correct = TRUE),
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+While you're here, also add `library(tidymodels)` to the setup chunk in `analysis.qmd` so the rest of Courage can call `linear_reg()` and `fit()`.
+
+### Exercise 13
+
+The link function is the mathematical formula that links our data to the unknown parameters. What is the link function for a continuous outcome?
+
+```{r}
+#| label: justice-13
+#| echo: false
+learnr2::question(
+  "The link function is the mathematical formula that links our data to the unknown parameters. What is the link function for a continuous outcome?",
+  learnr2::answer("Identity (linear): $\\mu = \\beta_0 + \\beta_1 X_1 + \\cdots + \\beta_n X_n$. Our model will be a linear regression.", correct = TRUE),
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+While you're here, also add `library(broom)` to the setup chunk in `analysis.qmd` so we can call `tidy()` on the fitted model in Courage.
+
+### Exercise 14
+
+Write one sentence highlighting a potential weakness in your model. So far our summary paragraph looks like this:
+
+> Households' out-of-pocket spending on health care is a key marker of financial vulnerability. Using the 27,569-household follow-up sample from Mexico's 2005--06 randomized evaluation of Seguro Popular, we estimate the average causal effect of enrollment on three-month out-of-pocket spending.
+
+Your version will be somewhat different.
+
+```{r}
+#| label: justice-14
+#| echo: false
+learnr2::question(
+  "Write one sentence highlighting a potential weakness in your model. So far our summary paragraph looks like this: > Households' out-of-pocket spending on health care is a key marker of financial vulnerability. Using the 27,569-household follow-up sample from Mexico's 2005--06 randomized evaluation of Seguro Popular, we estimate the average causal effect of enrollment on three-month out-of-pocket spending. Your version will be somewhat different.",
+  learnr2::answer("One concern is that randomization happened at the community level, not the household level: within a treated community, enrollment was voluntary, so the comparison of enrolled vs. not-enrolled households is partly a comparison of self-selected groups, which our model cannot fully untangle.", correct = TRUE),
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+Add a weakness sentence to your summary paragraph in your QMD. Don't copy/paste our answer exactly. Render the QMD, then commit/push.
+
+
+## Courage
+
+
+Justice gives us the Population Table and the abstract data generating mechanism.
+
+```{r}
+#| label: courage-shown-1
+#| echo: false
+#| results: asis
+pop_tibble_c <- tibble::tribble(
+  ~Source    , ~`Household`,            ~`Year`, ~`Spending if Enrolled`, ~`Spending if Not Enrolled`, ~`Treatment`,
+  "..."      , "...",                   "..."  , "...",                   "...",                       "...",
+  "Data"     , "Hidalgo (#102)",        "2005" , "$420",                  "...",                       "Enrolled",
+  "Data"     , "Ramirez (#247)",        "2005" , "...",                   "$120",                      "Not enrolled",
+  "Data"     , "...",                   "..."  , "...",                   "...",                       "...",
+  "Data"     , "Castaneda (#491)",      "2005" , "$1,800",                "...",                       "Enrolled",
+  "..."      , "...",                   "..."  , "...",                   "...",                       "...",
+  "Preceptor", "Hidalgo (#102)",        "2005" , "$420",                  "$680",                      "Enrolled",
+  "Preceptor", "Ramirez (#247)",        "2005" , "$0",                    "$120",                      "Not enrolled",
+  "Preceptor", "...",                   "..."  , "...",                   "...",                       "...",
+  "Preceptor", "Castaneda (#491)",      "2005" , "$1,800",                "$1,500",                    "Enrolled",
+  "..."      , "...",                   "..."  , "...",                   "...",                       "..."
+)
+
+pop_title_footnote_c     <- "The King et al. (2009) evaluation data (Data rows) combined with the potential-outcomes view of the same households (Preceptor rows). Same households, same 2005--06 window."
+pop_units_footnote_c     <- "Each row is one household at one point in time. The three example households appear in both blocks."
+pop_outcome_footnote_c   <- "Three-month spending in pesos. Data-row counterfactuals marked '...'; Preceptor-row unobservable potential outcomes hatched."
+pop_treatment_footnote_c <- "Randomized community-level Seguro Popular assignment."
+
+pop_gt_html_c <- gt::gt(pop_tibble_c, id = "population_tbl_courage") |>
+  gt::tab_header(title = "Population Table") |>
+  gt::tab_spanner(label = "Unit/Time", id = "unit_span",
+                  columns = c(`Household`, `Year`)) |>
+  gt::tab_spanner(label = "Potential Outcomes", id = "outcome_span",
+                  columns = c(`Spending if Enrolled`, `Spending if Not Enrolled`)) |>
+  gt::tab_spanner(label = "Treatment", id = "treatment_span",
+                  columns = c(`Treatment`)) |>
+  gt::cols_align(align = "left",  columns = c(`Source`, `Household`, `Treatment`)) |>
+  gt::cols_align(align = "right", columns = c(`Year`, `Spending if Enrolled`, `Spending if Not Enrolled`)) |>
+  gt::fmt_markdown(columns = gt::everything()) |>
+  gt::tab_options(
+    heading.title.font.size   = "1.5em",
+    heading.title.font.weight = "bolder",
+    column_labels.font.weight = "normal"
+  ) |>
+  gt::tab_style(
+    style = gt::cell_text(weight = "bold"),
+    locations = gt::cells_column_spanners()
+  ) |>
+  gt::tab_style(
+    style = gt::cell_text(align = "left"),
+    locations = gt::cells_column_spanners(spanners = c("unit_span", "treatment_span"))
+  ) |>
+  gt::tab_style(
+    style = gt::cell_text(align = "right"),
+    locations = gt::cells_column_spanners(spanners = "outcome_span")
+  ) |>
+  gt::text_transform(
+    locations = gt::cells_body(columns = `Spending if Not Enrolled`, rows = c(7, 10)),
+    fn = function(x) hatch(x)
+  ) |>
+  gt::text_transform(
+    locations = gt::cells_body(columns = `Spending if Enrolled`, rows = 8),
+    fn = function(x) hatch(x)
+  ) |>
+  gt::tab_footnote(footnote = pop_title_footnote_c,
+                   locations = gt::cells_title()) |>
+  gt::tab_footnote(footnote = pop_units_footnote_c,
+                   locations = gt::cells_column_spanners(spanners = "unit_span")) |>
+  gt::tab_footnote(footnote = pop_outcome_footnote_c,
+                   locations = gt::cells_column_spanners(spanners = "outcome_span")) |>
+  gt::tab_footnote(footnote = pop_treatment_footnote_c,
+                   locations = gt::cells_column_spanners(spanners = "treatment_span")) |>
+  gt::opt_css(
+    css = "
+      #population_tbl_courage .gt_footnote {
+        max-width: 1px;
+        word-break: break-word;
+      }
+    "
+  ) |>
+  gt::as_raw_html(inline_css = FALSE)
+
+cat(
+  "```{=html}\n",
+  '<div style="display: inline-block; width: auto; max-width: 100%;">',
+  pop_gt_html_c,
+  "</div>\n",
+  "```\n",
+  sep = ""
+)
+```
+
+$$Y = \beta_0 + \beta_1 X_1 + \beta_2 X_2 + \cdots + \beta_n X_n + \epsilon$$
+
+with $\epsilon \sim N(0, \sigma^2)$.
+
+### Exercise 1
+
+In your own words, describe the components of the virtue of Courage for analyzing data.
+
+```{r}
+#| label: courage-1
+#| echo: false
+learnr2::question(
+  "In your own words, describe the components of the virtue of Courage for analyzing data.",
+  learnr2::answer("Courage creates the data generating mechanism.", correct = TRUE),
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+Justice fixed the structural choices --- continuous outcome, linear regression, identity link. Courage now picks specific covariates and estimates the parameters.
+
+### Exercise 2
+
+Because our outcome variable is continuous, add a code chunk to `analysis.qmd` that begins building the model with `linear_reg(engine = "lm")`. Render. In the R Terminal, run `show_file("analysis.qmd", chunk = "Last")`. CP/CR.
+
+```{r}
+#| label: courage-2
+#| echo: false
+learnr2::question(
+  "Because our outcome variable is continuous, add a code chunk to analysis.qmd that begins building the model with linear_reg(engine = \"lm\"). Render. In the R Terminal, run show_file(\"analysis.qmd\", chunk = \"Last\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: courage-2-answer
+#| echo: true
+linear_reg(engine = "lm")
+```
+
+###
+
+**[tidymodels](https://www.tidymodels.org/)** is the most popular framework for estimating models among R users.
+
+### Exercise 3
+
+Extend the chunk in `analysis.qmd` to `linear_reg(engine = "lm") |> fit(t2_health_exp_3m ~ treatment, data = x)`. This is the central causal model: outcome on the binary, randomized `treatment`. Render. In the R Terminal, run `show_file("analysis.qmd", chunk = "Last")`. CP/CR.
+
+```{r}
+#| label: courage-3
+#| echo: false
+learnr2::question(
+  "Extend the chunk in analysis.qmd to linear_reg(engine = \"lm\") |> fit(t2_health_exp_3m ~ treatment, data = x). This is the central causal model: outcome on the binary, randomized treatment. Render. In the R Terminal, run show_file(\"analysis.qmd\", chunk = \"Last\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: courage-3-answer
+#| echo: true
+linear_reg(engine = "lm") |>
+  fit(t2_health_exp_3m ~ treatment, data = x)
+```
+
+###
+
+The character variable `treatment` becomes a 0/1 dummy called `treatmentEnrolled`: 1 for households in treated communities, 0 for control. The intercept becomes the expected outcome for the reference level (`Not enrolled`).
+
+### Exercise 4
+
+Here is the parameter table for this first model:
+
+```{r}
+#| label: courage-shown-2
+#| echo: false
+linear_reg() |>
+  set_engine("lm") |>
+  fit(t2_health_exp_3m ~ treatment, data = x) |>
+  tidy(conf.int = TRUE) |>
+  select(term, estimate, conf.low, conf.high) |>
+  mutate(across(where(is.numeric), \(x) round(x, 0)))
+```
+
+Write a sentence interpreting the `treatmentEnrolled` estimate of -63.
+
+```{r}
+#| label: courage-4
+#| echo: false
+learnr2::question(
+  "Write a sentence interpreting the treatmentEnrolled estimate of -63.",
+  learnr2::answer("Our point estimate of the average causal effect of enrollment on three-month out-of-pocket health spending is -63 pesos: enrolled households spent, on average, about 63 pesos less over the three months before the follow-up survey than they would have spent without enrollment. The 95% confidence interval ranges from -105 to -22 pesos --- it excludes zero, so the data support a real reduction in spending, even though the effect is modest in size.", correct = TRUE),
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+Causal language is appropriate here because community-level treatment was randomized. We say *"the average causal effect"* and *"would have spent"* --- the Rubin Causal Model vocabulary --- because the identification strategy (randomization) earns us the causal reading. The CI's exclusion of zero matters: with 27,569 households, even a modest 63-peso effect is precisely enough estimated to rule out no effect at all --- large samples let us detect small but real effects.
+
+### Exercise 5
+
+Refit with the formula `fit(t2_health_exp_3m ~ treatment + age, data = x)`, adjusting for `age`. This adds a continuous covariate to the causal model. Render. In the R Terminal, run `show_file("analysis.qmd", chunk = "Last")`. CP/CR.
+
+```{r}
+#| label: courage-5
+#| echo: false
+learnr2::question(
+  "Refit with the formula fit(t2_health_exp_3m ~ treatment + age, data = x), adjusting for age. This adds a continuous covariate to the causal model. Render. In the R Terminal, run show_file(\"analysis.qmd\", chunk = \"Last\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: courage-5-answer
+#| echo: true
+linear_reg(engine = "lm") |>
+  fit(t2_health_exp_3m ~ treatment + age, data = x)
+```
+
+###
+
+In an observational study, adjusting for a covariate can move the treatment estimate substantially --- that's what we do when we suspect confounding. Randomization is supposed to balance covariates between Treated and Control groups, so adjustment should not move the estimate much. Let's check.
+
+### Exercise 6
+
+Here is the parameter table for the adjusted model:
+
+```{r}
+#| label: courage-shown-3
+#| echo: false
+linear_reg() |>
+  set_engine("lm") |>
+  fit(t2_health_exp_3m ~ treatment + age, data = x) |>
+  tidy(conf.int = TRUE) |>
+  select(term, estimate, conf.low, conf.high) |>
+  mutate(across(where(is.numeric), \(x) round(x, 0)))
+```
+
+Write a sentence interpreting the `age` slope (1) and the new `treatmentEnrolled` estimate (-63).
+
+```{r}
+#| label: courage-6
+#| echo: false
+learnr2::question(
+  "Write a sentence interpreting the age slope (1) and the new treatmentEnrolled estimate (-63).",
+  learnr2::answer("The slope on `age` is about 1 peso per year, with a 95% confidence interval of roughly 0.2 to 2.7 pesos --- barely excluding zero, a real but tiny relationship: when we compare two groups of households in the same treatment condition but differing by one year in head-of-household age, their expected three-month spending differs by about a peso. The treatmentEnrolled estimate barely moves (-63 to -63) when age is added --- which is what we expect from a randomized experiment, where treatment assignment is by design unrelated to age.", correct = TRUE),
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+Notice the language for `age`: *"when we compare two groups of households... in the same treatment condition but differing by one year of age."* `age` is *not* a treatment in this study; it's a covariate. So we describe a comparison, not a causal effect of aging on spending. Causal language is reserved for the variable whose assignment was randomized. The fact that the `treatmentEnrolled` estimate barely moves under adjustment is itself evidence that randomization worked --- in an observational study, adjusting for a real confounder would visibly shift the treatment estimate. Our final model is the simpler `t2_health_exp_3m ~ treatment` (Exercise 3), since age adds essentially nothing.
+
+### Exercise 7
+
+We've settled on the final fit. In `analysis.qmd`, add a new code chunk that assigns the result of `linear_reg(engine = "lm") |> fit(t2_health_exp_3m ~ treatment, data = x)` to `fit_sp`, then on the next line prints `fit_sp`. Render. In the R Terminal, run `show_file("analysis.qmd", chunk = "Last")`. CP/CR.
+
+```{r}
+#| label: courage-7
+#| echo: false
+learnr2::question(
+  "We've settled on the final fit. In analysis.qmd, add a new code chunk that assigns the result of linear_reg(engine = \"lm\") |> fit(t2_health_exp_3m ~ treatment, data = x) to fit_sp, then on the next line prints fit_sp. Render. In the R Terminal, run show_file(\"analysis.qmd\", chunk = \"Last\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: courage-7-answer
+#| echo: true
+fit_sp <- linear_reg(engine = "lm") |>
+  fit(t2_health_exp_3m ~ treatment, data = x)
+fit_sp
+```
+
+###
+
+In data science, **we deal with words, math, and code, but the most important of these is code.**
+
+### Exercise 8
+
+Re-fitting the model on every render is wasteful. `fit_sp` earns its own cached create chunk. As with `x` earlier, we clean up first, then turn caching on. (No `.gitignore` step this time --- `analysis_cache` is already ignored.)
+
+Clean up. In your chunk from Exercise 7, delete the `fit_sp` line at the bottom, leaving just the `fit_sp <- linear_reg(...) |> fit(...)` assignment. Render. In the R Terminal, run `show_file("analysis.qmd", chunk = "Last")`. CP/CR.
+
+```{r}
+#| label: courage-8
+#| echo: false
+learnr2::question(
+  "Re-fitting the model on every render is wasteful. fit_sp earns its own cached create chunk. As with x earlier, we clean up first, then turn caching on. (No .gitignore step this time --- analysis_cache is already ignored.) Clean up. In your chunk from Exercise 7, delete the fit_sp line at the bottom, leaving just the fit_sp <- linear_reg(...) |> fit(...) assignment. Render. In the R Terminal, run show_file(\"analysis.qmd\", chunk = \"Last\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+<pre><code>fit_sp <- linear_reg(engine = "lm") |>
+  fit(t2_health_exp_3m ~ treatment, data = x)
+</code></pre>
+
+###
+
+Ready to cache.
+
+### Exercise 9
+
+Add `#| cache: true` as the first line inside the chunk. Render the QMD. In the R Terminal, run `show_file("analysis.qmd", chunk = "Last")`. CP/CR.
+
+```{r}
+#| label: courage-9
+#| echo: false
+learnr2::question(
+  "Add #| cache: true as the first line inside the chunk. Render the QMD. In the R Terminal, run show_file(\"analysis.qmd\", chunk = \"Last\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+<pre><code>#| cache: true
+fit_sp <- linear_reg(engine = "lm") |>
+  fit(t2_health_exp_3m ~ treatment, data = x)
+</code></pre>
+
+###
+
+For a single `lm` on 27,569 rows the saving is small; the same pattern will matter much more once we move to Bayesian fits later in the curriculum.
+
+With the parameters estimated, we can write the fitted model as a concrete formula:
+
+$$\widehat{\text{Spending}} = 794 - 63 \cdot \text{treatmentEnrolled}$$
+
+with residuals drawn from $N(0, 3{,}090{,}000)$ --- a residual standard deviation of about 1,760 pesos, since spending varies a lot from household to household.
+
+Three differences from the abstract form shown in the preamble. First, the parameters are replaced by their best estimates. Second, the error term is gone --- this version of the DGM answers an expected-value question, so the randomness sits to the side in the residuals line until a question needs it. Third, the left-hand side has a hat, because hats mark estimated values.
+
+`treatmentEnrolled` is a dummy variable: 1 for enrolled households, 0 for control. The intercept (794) is the expected three-month spending for a control household; the coefficient (-63) is the average causal effect of enrollment.
+
+**This is our data generating mechanism.** A data generating mechanism is just a formula, something we can write down and implement with computer code. The randomness baked into the DGM lives in the residuals line.
+
+### Exercise 10
+
+Add `*_cache` to your `.gitignore`. Cached objects don't belong on GitHub.
+
+In the R Terminal, run:
+
+```r
+show_file(".gitignore")
+```
+
+CP/CR.
+
+```{r}
+#| label: courage-10
+#| echo: false
+learnr2::question(
+  "Add *_cache to your .gitignore. Cached objects don't belong on GitHub. In the R Terminal, run: show_file(\".gitignore\") CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+analysis_files
+*_cache
+```
+
+###
+
+Commit and push --- cached objects belong in `.gitignore` so each clone of the repo rebuilds the cache locally rather than dragging it through git history.
+
+### Exercise 11
+
+In `analysis.qmd`, add a chunk that runs `tidy(fit_sp, conf.int = TRUE)`. This returns 95% intervals for all the parameters in our model. Render. In the R Terminal, run `show_file("analysis.qmd", chunk = "Last")`. CP/CR.
+
+```{r}
+#| label: courage-11
+#| echo: false
+learnr2::question(
+  "In analysis.qmd, add a chunk that runs tidy(fit_sp, conf.int = TRUE). This returns 95% intervals for all the parameters in our model. Render. In the R Terminal, run show_file(\"analysis.qmd\", chunk = \"Last\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: courage-11-answer
+#| echo: true
+tidy(fit_sp, conf.int = TRUE)
+```
+
+###
+
+`tidy()` is part of **[broom](https://broom.tidymodels.org/)**, used to summarize information from a wide variety of models.
+
+### Exercise 12
+
+Create a new code chunk in your QMD. Make a nice-looking table from the tibble returned by `tidy()`. Insert your table code, Render the QMD, and in the R Terminal run:
+
+```r
+show_file("analysis.qmd", chunk = "Last")
+```
+
+CP/CR.
+
+```{r}
+#| label: courage-12
+#| echo: false
+learnr2::question(
+  "Create a new code chunk in your QMD. Make a nice-looking table from the tibble returned by tidy(). Insert your table code, Render the QMD, and in the R Terminal run: show_file(\"analysis.qmd\", chunk = \"Last\") CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+<pre><code>
+tidy(fit_sp, conf.int = TRUE) |>
+  select(term, estimate, conf.low, conf.high) |>
+  knitr::kable(
+    caption = "Estimates and 95% CIs. Source: King et al. (2009) Seguro Popular rollout via primer.data",
+    digits = 0
+  )
+</code></pre>
+
+###
+
+A nice table includes a title, a caption with the data source, and reasonable rounding. The more you use AI for these housekeeping tasks, the better you'll get at telling it what you want.
+
+### Exercise 13
+
+Add a sentence to your project summary explaining the model structure.
+
+```{r}
+#| label: courage-13
+#| echo: false
+learnr2::question(
+  "Add a sentence to your project summary explaining the model structure.",
+  learnr2::answer("We model three-month out-of-pocket spending as a normally distributed variable which is a linear function of treatment.", correct = TRUE),
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+Add your sentence to the summary paragraph. Render the QMD.
+
+
+## Temperance
+
+
+Courage provides the data generating mechanism. We can express the DGM in four ways:
+
+**In words:** We model three-month out-of-pocket spending as a normally distributed variable which is a linear function of treatment.
+
+**In R code:**
+
+```r
+fit_sp <- linear_reg(engine = "lm") |>
+  fit(t2_health_exp_3m ~ treatment, data = x)
+```
+
+**In a parameter table:**
+
+```{r}
+#| label: temperance-shown-1
+#| echo: false
+fit_sp |>
+  tidy(conf.int = TRUE) |>
+  select(term, estimate, conf.low, conf.high) |>
+  mutate(across(where(is.numeric), \(x) round(x, 0)))
+```
+
+**As a mathematical formula:**
+
+$$\widehat{\text{Spending}} = 794 - 63 \cdot \text{treatmentEnrolled}$$
+
+with residuals drawn from $N(0, 3{,}090{,}000)$ --- a residual standard deviation of about 1,760 pesos, since spending varies a lot from household to household. The hatted equation is the expected-value mode of the DGM --- plug in an enrollment status, get an expected spending amount --- while the residuals line keeps the draw mode's randomness at hand for questions about individual households.
+
+### Exercise 1
+
+In your own words, describe the use of Temperance in data science.
+
+```{r}
+#| label: temperance-1
+#| echo: false
+learnr2::question(
+  "In your own words, describe the use of Temperance in data science.",
+  learnr2::answer("Temperance interprets the data generating mechanism and then uses it to answer, with the help of graphics, the question(s) with which we began. Humility reminds us that this answer is always false.", correct = TRUE),
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+Courage gave us the DGM, including its parameter values. Temperance puts those parameters to work. The tool is the **[marginaleffects](https://marginaleffects.com/)** package, with companion book *[Model to Meaning](https://marginaleffects.com/)* by Vincent Arel-Bundock.
+
+### Exercise 2
+
+In the end, we don't really care about parameters, much less how to interpret them. Parameters are *imaginary*, like unicorns.
+
+Add `library(marginaleffects)` to the setup chunk in `analysis.qmd` and render.
+
+CP/CR.
+
+```{r}
+#| label: temperance-2
+#| echo: false
+learnr2::question(
+  "In the end, we don't really care about parameters, much less how to interpret them. Parameters are imaginary, like unicorns. Add library(marginaleffects) to the setup chunk in analysis.qmd and render. CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+<pre><code>
+#| message: false
+library(tidyverse)
+library(primer.data)
+library(tidymodels)
+library(broom)
+library(marginaleffects)
+</code></pre>
+
+###
+
+We should be modest in the claims we make. The posteriors we create are never the truth.
+
+### Exercise 3
+
+What is the specific question we are trying to answer?
+
+```{r}
+#| label: temperance-3
+#| echo: false
+learnr2::question(
+  "What is the specific question we are trying to answer?",
+  learnr2::answer("What is the average causal effect of Seguro Popular enrollment on a household's three-month out-of-pocket health spending?", correct = TRUE),
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+To make a decision wisely, we need good estimates of many unknown numbers. Drilling down to one specific question is how we make progress.
+
+### Exercise 4
+
+In `analysis.qmd`, add a chunk that runs `predictions(fit_sp)`. Render. In the R Terminal, run `show_file("analysis.qmd", chunk = "Last")`. CP/CR.
+
+```{r}
+#| label: temperance-4
+#| echo: false
+learnr2::question(
+  "In analysis.qmd, add a chunk that runs predictions(fit_sp). Render. In the R Terminal, run show_file(\"analysis.qmd\", chunk = \"Last\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: temperance-4-answer
+#| echo: true
+predictions(fit_sp)
+```
+
+###
+
+`predictions()` returns one row per observation (27,569 here) with the model's predicted spending for each household. Because our model has only one covariate, there are only two distinct fitted values: 731 pesos for the enrolled rows, 794 pesos for the not-enrolled rows.
+
+###
+
+One DGM answers many questions. Ask it for an expected value and it is a deterministic formula: same enrollment status in, same number out --- hence just two distinct estimates across 27,569 rows. Ask it what will happen to a single household and the randomness matters: individual spending has variance baked in, so the DGM must draw from its residual distribution, and two enrolled households can end up with wildly different medical bills. The question, not habit, picks the mode.
+
+### Exercise 5
+
+In `analysis.qmd`, add a chunk that runs `plot_predictions(fit_sp, condition = "treatment")`. Render. In the R Terminal, run `show_file("analysis.qmd", chunk = "Last")`. CP/CR.
+
+```{r}
+#| label: temperance-5
+#| echo: false
+learnr2::question(
+  "In analysis.qmd, add a chunk that runs plot_predictions(fit_sp, condition = \"treatment\"). Render. In the R Terminal, run show_file(\"analysis.qmd\", chunk = \"Last\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: temperance-5-answer
+#| echo: true
+plot_predictions(fit_sp, condition = "treatment")
+```
+
+###
+
+The plot shows two point estimates --- one for *Not enrolled* near 794 pesos, one for *Enrolled* near 731 pesos --- each with a 95% confidence interval. The intervals are narrow and clearly separated, which is the visible form of our parameter-table conclusion: there is a real, statistically detectable difference between the two arms even though the effect in dollar terms is small.
+
+### Exercise 6
+
+Modify the previous chunk to add `draw = FALSE` to the `plot_predictions()` call. Render. In the R Terminal, run `show_file("analysis.qmd", chunk = "Last")`. CP/CR.
+
+```{r}
+#| label: temperance-6
+#| echo: false
+learnr2::question(
+  "Modify the previous chunk to add draw = FALSE to the plot_predictions() call. Render. In the R Terminal, run show_file(\"analysis.qmd\", chunk = \"Last\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: temperance-6-answer
+#| echo: true
+plot_predictions(fit_sp, condition = "treatment", draw = FALSE)
+```
+
+###
+
+`plot_predictions()` returns a ggplot object, so you can keep adding ggplot layers like `labs()`. But it's often easier to start from the underlying tibble (`draw = FALSE`) and build the plot from scratch.
+
+### Exercise 7
+
+Create a beautiful plot starting from the output of `plot_predictions(..., draw = FALSE)`. Do this in your QMD. Title: key variables. Subtitle: takeaway. Caption: data source. Axis labels: human-readable.
+
+Paste the plot code below.
+
+```{r}
+#| label: temperance-7
+#| echo: false
+learnr2::question(
+  "Create a beautiful plot starting from the output of plot_predictions(..., draw = FALSE). Do this in your QMD. Title: key variables. Subtitle: takeaway. Caption: data source. Axis labels: human-readable. Paste the plot code below.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+plot_predictions(fit_sp, condition = "treatment", draw = FALSE) |>
+  ggplot(aes(x = treatment, y = estimate)) +
+  geom_pointrange(aes(ymin = conf.low, ymax = conf.high),
+                  color = "grey20", size = 1.1) +
+  scale_y_continuous(labels = scales::label_dollar(prefix = "$")) +
+  labs(
+    title = "Predicted 3-Month Out-of-Pocket Spending by Enrollment Status",
+    subtitle = "Enrolled households spend about 63 pesos less than not-enrolled",
+    x = "Treatment",
+    y = "Predicted 3-month spending",
+    caption = "Source: King et al. (2009) Seguro Popular rollout via primer.data"
+  ) +
+  theme_minimal()
+```
+
+###
+
+```{r}
+#| label: temperance-shown-2
+#| echo: false
+#| message: false
+#| warning: false
+plot_predictions(fit_sp, condition = "treatment", draw = FALSE) |>
+  ggplot(aes(x = treatment, y = estimate)) +
+  geom_pointrange(aes(ymin = conf.low, ymax = conf.high),
+                  color = "grey20", size = 1.1) +
+  scale_y_continuous(labels = scales::label_dollar(prefix = "$")) +
+  labs(
+    title = "Predicted 3-Month Out-of-Pocket Spending by Enrollment Status",
+    subtitle = "Enrolled households spend about 63 pesos less than not-enrolled",
+    x = "Treatment",
+    y = "Predicted 3-month spending",
+    caption = "Source: King et al. (2009) Seguro Popular rollout via primer.data"
+  ) +
+  theme_minimal()
+```
+
+### Exercise 8
+
+Finalize the new graphics chunk in your QMD. Render the QMD. In the R Terminal, run:
+
+```r
+show_file("analysis.qmd", chunk = "Last")
+```
+
+CP/CR.
+
+```{r}
+#| label: temperance-8
+#| echo: false
+learnr2::question(
+  "Finalize the new graphics chunk in your QMD. Render the QMD. In the R Terminal, run: show_file(\"analysis.qmd\", chunk = \"Last\") CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+<pre><code>
+plot_predictions(fit_sp, condition = "treatment", draw = FALSE) |>
+  ggplot(aes(x = treatment, y = estimate)) +
+  geom_pointrange(aes(ymin = conf.low, ymax = conf.high)) +
+  scale_y_continuous(labels = scales::label_dollar(prefix = "$")) +
+  labs(
+    title = "Predicted 3-Month Out-of-Pocket Spending by Enrollment Status",
+    subtitle = "Enrolled households spend about 63 pesos less than not-enrolled",
+    x = "Treatment", y = "Predicted 3-month spending",
+    caption = "Source: King et al. (2009) Seguro Popular rollout via primer.data"
+  ) +
+  theme_minimal()
+</code></pre>
+
+###
+
+The map is not the territory. A clean graphic tells a story, but the story always rests on assumptions that are at best approximately true.
+
+### Exercise 9
+
+Write the last sentence of your summary paragraph. It describes at least one Quantity of Interest and a measure of uncertainty.
+
+```{r}
+#| label: temperance-9
+#| echo: false
+learnr2::question(
+  "Write the last sentence of your summary paragraph. It describes at least one Quantity of Interest and a measure of uncertainty.",
+  learnr2::answer("We estimate that enrollment in Seguro Popular reduced three-month out-of-pocket spending by about 63 pesos on average, with a 95% confidence interval of roughly -105 to -22 pesos --- a small but statistically detectable reduction.", correct = TRUE),
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+Add a final sentence to your summary paragraph, but don't copy/paste exactly. Render the QMD.
+
+### Exercise 10
+
+Write a few sentences explaining why the estimates might be wrong. Suggest alternative estimates if warranted.
+
+```{r}
+#| label: temperance-10
+#| echo: false
+learnr2::question(
+  "Write a few sentences explaining why the estimates might be wrong. Suggest alternative estimates if warranted.",
+  learnr2::answer("Our 27,569-household sample is naturally balanced across treatment arms because randomization was at the community level. But the sample is drawn from a survey with substantial follow-up attrition and from communities chosen by the Ministry from the country's poorer regions; both pull our estimate away from a national average. The randomization also happened at the community, not household, level --- so the model's reported standard error of about 21 pesos understates the true uncertainty: nearby households share unobserved correlates of spending, and a cluster-robust standard error would be substantially wider. The point estimate of about -63 pesos is consistent with King et al.'s reported effect, but we should widen the confidence interval beyond the model's [-105, -22] to account for the cluster structure and the representativeness concerns the model's standard error does not see.", correct = TRUE),
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+Always go back to your Preceptor Table. Even a perfectly estimated statistical model is rarely as useful as we'd like.
+
+### Exercise 11
+
+Rearrange the material in your QMD so the order is graphic, then summary paragraph. The chunk that creates `fit_sp` must occur before the chunk that creates the graphic. Render the QMD. In the R Terminal, run:
+
+```r
+show_file("analysis.qmd")
+```
+
+CP/CR.
+
+```{r}
+#| label: temperance-11
+#| echo: false
+learnr2::question(
+  "Rearrange the material in your QMD so the order is graphic, then summary paragraph. The chunk that creates fit_sp must occur before the chunk that creates the graphic. Render the QMD. In the R Terminal, run: show_file(\"analysis.qmd\") CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+<pre><code>
+---
+title: "Seguro Popular"
+author: "&lt;your name&gt;"
+execute:
+  echo: false
+---
+
+#| message: false
+library(tidyverse)
+library(tidymodels)
+library(primer.data)
+library(broom)
+library(marginaleffects)
+
+x <- sps |>
+  select(treatment, t2_health_exp_3m, age, sex, education) |>
+  drop_na() |>
+  mutate(treatment = factor(if_else(treatment == 1, "Enrolled", "Not enrolled"),
+                            levels = c("Not enrolled", "Enrolled")))
+
+fit_sp <- linear_reg(engine = "lm") |>
+  fit(t2_health_exp_3m ~ treatment, data = x)
+
+plot_predictions(fit_sp, condition = "treatment", draw = FALSE) |>
+  ggplot(aes(x = treatment, y = estimate)) +
+  geom_pointrange(aes(ymin = conf.low, ymax = conf.high)) +
+  scale_y_continuous(labels = scales::label_dollar(prefix = "$")) +
+  labs(
+    title = "Predicted 3-Month Out-of-Pocket Spending by Enrollment Status",
+    subtitle = "Enrolled households spend about 63 pesos less than not-enrolled",
+    x = "Treatment", y = "Predicted 3-month spending",
+    caption = "Source: King et al. (2009) Seguro Popular rollout via primer.data"
+  ) +
+  theme_minimal()
+
+Households' out-of-pocket spending on health care is a key marker of financial vulnerability. Using the 27,569-household follow-up sample from Mexico's 2005--06 randomized evaluation of Seguro Popular, we estimate the average causal effect of enrollment on three-month out-of-pocket spending. One concern is that randomization happened at the community level, not the household level. We model three-month spending as a normally distributed variable which is a linear function of treatment. We estimate that enrollment reduced spending by about 63 pesos on average, with a 95% confidence interval of roughly -105 to -22 pesos --- a small but statistically detectable reduction.
+</code></pre>
+
+###
+
+This is the version of your QMD your teacher is most likely to look at closely.
+
+### Exercise 12
+
+Publish your rendered QMD to GitHub Pages. In the bash Terminal (not the R Terminal!), run:
+
+```bash
+quarto publish gh-pages analysis.qmd
+```
+
+Copy/paste the resulting URL below.
+
+```{r}
+#| label: temperance-12
+#| echo: false
+learnr2::question(
+  "Publish your rendered QMD to GitHub Pages. In the bash Terminal (not the R Terminal!), run: quarto publish gh-pages analysis.qmd Copy/paste the resulting URL below.",
+  learnr2::answer("https://<your-github-username>.github.io/seguro-popular/analysis.html", correct = TRUE),
+  type = "reflection_editable",
+  show_text = FALSE
+)
+```
+
+###
+
+Commit/push everything.
+
+### Exercise 13
+
+Copy/paste the URL to your GitHub repo.
+
+```{r}
+#| label: temperance-13
+#| echo: false
+learnr2::question(
+  "Copy/paste the URL to your GitHub repo.",
+  learnr2::answer("https://github.com/<your-github-username>/seguro-popular", correct = TRUE),
+  type = "reflection_editable",
+  show_text = FALSE
+)
+```
+
+###
+
+We can never know all the entries in the Preceptor Table. That knowledge is reserved for God.
+
+The world confronts us. Make decisions we must.
+
+
+## Summary
+
+
+```{r}
+#| label: summary-shown-1
+#| echo: false
+#| message: false
+#| warning: false
+plot_predictions(fit_sp, condition = "treatment", draw = FALSE) |>
+  ggplot(aes(x = treatment, y = estimate)) +
+  geom_pointrange(aes(ymin = conf.low, ymax = conf.high),
+                  color = "grey20", size = 1.1) +
+  scale_y_continuous(labels = scales::label_dollar(prefix = "$")) +
+  labs(
+    title = "Predicted 3-Month Out-of-Pocket Spending by Enrollment Status",
+    subtitle = "Enrolled households spend about 63 pesos less than not-enrolled",
+    x = "Treatment",
+    y = "Predicted 3-month spending",
+    caption = "Source: King et al. (2009) Seguro Popular rollout via primer.data"
+  ) +
+  theme_minimal()
+```
+
+Households' out-of-pocket spending on health care is a key marker of financial vulnerability. Using the 27,569-household follow-up sample from Mexico's 2005--06 randomized evaluation of Seguro Popular, we estimate the average causal effect of enrollment on three-month out-of-pocket spending. One concern is that randomization happened at the community level rather than the household level: within a treated community, enrollment was voluntary, so the comparison of enrolled vs. not-enrolled households is partly a comparison of self-selected groups. We model three-month spending as a normally distributed variable which is a linear function of treatment. We estimate that enrollment reduced average three-month spending by about 63 pesos, with a 95% confidence interval of roughly -105 to -22 pesos --- a small but statistically detectable reduction. A cluster-aware standard error would widen that interval.
+
+This finding would inform a policy decision about whether to renew or expand a Seguro Popular--like program, and about how to interpret similar randomized evaluations of social-insurance programs in other settings. It does not address every question a policy analyst would face --- it says nothing about catastrophic health spending in particular, about non-financial outcomes like health status, or about how the effect varies across regions or income tiers. But it gives a defensible starting point.
+
+The world is always more uncertain than our models would have us believe.
+
+## Your Answers
+
+```{r}
+#| label: your-answers-1
+#| echo: false
+learnr2::question(
+  "How many minutes, approximately, did it take you to complete this
+  tutorial? For example, an hour and a half would be 90 minutes.",
+  type = "reflection_editable",
+  validate = "integer"
+)
+```
+
+```{r}
+#| label: your-answers-2
+#| echo: false
+learnr2::download_answers_button(filename_prefix = "08-seguro-popular")
+```

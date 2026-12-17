@@ -15,10 +15,10 @@ statistical inference using modern R tools.
 \section{Getting Started}{
 
 To see available tutorials, run:
-\code{learnr::available_tutorials("primer.tutorials")}
+\code{learnr2::available_tutorials("primer.tutorials")}
 
 To start a tutorial, run:
-\code{learnr::run_tutorial("01-probability", package = "primer.tutorials")}
+\code{learnr2::run_tutorial("01-probability", package = "primer.tutorials")}
 }
 
 \section{About the Primer}{
